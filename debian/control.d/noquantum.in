@@ -1,7 +1,8 @@
 Source: imagemagick
 Section: graphics
 Priority: optional
-Maintainer: ImageMagick Packaging Team <pkg-gmagick-im-team@lists.alioth.debian.org>
+Maintainer: Mark van den Broek <mvdnbrk@protonmail.com>
+XSBC-Original-Maintainer: ImageMagick Packaging Team <pkg-gmagick-im-team@lists.alioth.debian.org>
 Uploaders: Bastien Roucariès <rouca@debian.org>
 Standards-Version: 4.7.0
 # for dbg-sym
@@ -15,7 +16,7 @@ Build-Depends: debhelper-compat (= 13),
 # for libtool does not link to depends lib
  chrpath,
 # for special function
- libfftw3-dev, liblcms2-dev, liblqr-1-0-dev,
+ libfftw3-dev, liblcms2-dev,
 # for fonts
  libfreetype-dev, libfontconfig-dev, fonts-urw-base35,
 # for compression
@@ -23,9 +24,9 @@ Build-Depends: debhelper-compat (= 13),
 # for X
  libx11-dev, libxext-dev, libxt-dev,
 # for plugins
- ghostscript, libdjvulibre-dev, libexif-dev,
+ libdjvulibre-dev, libexif-dev,
  libjpeg-dev, libopenjp2-7-dev,
- libopenexr-dev, libperl-dev, libpng-dev, libtiff-dev,
+ libperl-dev, libpng-dev, libtiff-dev,
  libwmf-dev, libheif-dev, libwebp-dev,
 # libgraphviz-dev, incompatible license against fftw
 # for converting svg

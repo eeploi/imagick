@@ -74,7 +74,10 @@ CONFIGURE_ARCH_FLAGS ?= $(STATIC_CONFIGURE_ARCH_FLAGS)
 # NOTICE: remove EPL delegate lib gvc (license problem)
 # should be last variable
 STATIC_CONFIGURE_OPTIONS := \
-	--with-security-policy=debian \
+	--with-security-policy=websafe \
+	--without-gslib \
+	--without-lqr \
+	--without-openexr \
 	--enable-reproducible-build \
 	--prefix=/usr \
 	--libdir=/usr/lib/$(DEB_HOST_MULTIARCH) \
@@ -471,6 +474,8 @@ endif
 
 # test suite
 override_dh_auto_test-arch_native_has_fpu_testsuite_quantum.%:
+	# upstream's tests need the open policy; the packages ship websafe
+	cp config/policy-open.xml debian/build-quantum-$*/config/policy.xml
 	unset DISPLAY; unset SOURCE_DATE_EPOCH; \
 	if ! dh_auto_test --builddirectory="debian/build-quantum-$*"; then \
 		find "debian/build-quantum-$*/tests" -name *.log -exec cat {} ; false ;\
