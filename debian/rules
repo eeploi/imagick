@@ -128,7 +128,6 @@ MAGICK_ANY_PACKAGES :=  libmagickcore-$(IMVERSION)-arch-config
 MAGICK_ANY_COMPAT_PACKAGES := imagemagick
 
 MAGICK_ALL_PACKAGES :=  imagemagick-$(IMVERSION)-common \
-			imagemagick-$(IMVERSION)-doc \
 			libmagickcore-$(IMVERSION)-headers \
 			libmagickwand-$(IMVERSION)-headers \
 			libmagick++-$(IMVERSION)-headers \
@@ -438,8 +437,6 @@ override_dh_auto_build-arch_quantum.%:
 override_dh_auto_build-arch: $(foreach Q,$(QUANTUMDEPTH),override_dh_auto_build-arch_quantum.$Q)
 
 override_dh_auto_build-indep:
-	# generate html doc
-	dh_auto_build --builddirectory="debian/build-quantum-indep" -- html html-local
 	cd debian/build-quantum-indep/PerlMagick/default/ && make
 
 # valgrind poc
@@ -671,7 +668,6 @@ override_dh_auto_install-indep:
 	dh_auto_install --builddirectory="$(CURDIR)/debian/build-quantum-indep" \
 			--destdir="$(CURDIR)/debian/tmp-indep" \
 			--  install-configlibDATA install-configshareDATA \
-			    install-data-html \
 			    install-MagickCoreincHEADERS install-MagickWandincHEADERS install-magickppincHEADERS install-magickpptopincHEADERS \
 			    install-man1 \
 			    V=1;\
@@ -679,12 +675,10 @@ override_dh_auto_install-indep:
 	cd "$(CURDIR)/debian/build-quantum-indep" && \
 		make  DESTDIR=$(CURDIR)/debian/tmp-indep \
 			    install-configlibDATA install-configshareDATA \
-			    install-data-html \
 			    install-MagickCoreincHEADERS install-MagickWandincHEADERS install-magickppincHEADERS install-magickpptopincHEADERS \
 			    install-man1 \
 			    V=1 ;\
 	fi;
-	rsync -av $(CURDIR)/debian/build-quantum-indep/www/api $(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/www/
 
 	# Use x-terminal emulator for editing (Bug #132947) TODO: proper patch please
 	sed -i 's/xterm/\/etc\/alternatives\/x-terminal-emulator/' \
@@ -695,30 +689,6 @@ override_dh_auto_install-indep:
 
 	# Remove empty directories in debian/tmp
 	-find $(CURDIR)/debian/tmp-indep -type d -empty -print0 | xargs -r -0 rmdir -p --ignore-fail-on-non-empty
-
-	# remove boostrap copy
-	if test -d "$(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/$(JS_DIR)/"; then \
-	     rm -rf "$(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/$(JS_DIR)/"*; \
-	else \
-	    mkdir -p "$(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/$(JS_DIR)/"; \
-	fi
-	ln -s /usr/share/javascript/bootstrap/js/bootstrap.min.js \
-	     "$(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/$(JS_DIR)/magick.js"
-	ln -s /usr/share/javascript/bootstrap/css/bootstrap.min.css \
-	     "$(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/$(JS_DIR)/magick.css"
-
-	# now apply privacy cleanning rules
-	cd "$(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)" && \
-	find  . \
-	     -path './www/api/MagickCore' -prune -o \
-	     -path './www/api/MagickWand' -prune -o \
-	     -type f -and -name '*.html' -and -not -empty -print0 \
-	     | xargs -r -0 -n 1 "$(CURDIR)/debian/scripts/removeprivacybreach" "$(CURDIR)/debian/scripts/removeprivacybreach.xslt"
-
-	# add link
-	ln -s ../assets $(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/www/api/assets
-	# workarround #978138
-	ln -s . $(CURDIR)/debian/tmp-indep/$(DOC_PKG_PATH)/www/www
 
 # install quantum package
 override_dh_install-arch_quantum.%:
@@ -764,16 +734,12 @@ override_dh_install-arch: $(foreach Q,$(QUANTUMDEPTH),override_dh_install-arch_q
 		   "usr/lib/$(DEB_HOST_MULTIARCH)/pkgconfig/Wand.pc"
 
 override_dh_install-indep:
+	# git keeps no empty directories
+	mkdir -p debian/prebuilt/usr/share/doc/imagemagick-$(IMVERSION)-common/html
 	# special source imagemagick-*-common
 	dh_install --package=imagemagick-$(IMVERSION)-common
 	# remaining package
 	dh_install --indep --remaining-packages --sourcedir=debian/tmp-indep --autodest
-	# fix doxygen problem
-	dh_doxygen --indep --package=imagemagick-$(IMVERSION)-doc
-	# remove spurious php file
-	find debian/imagemagick-$(IMVERSION)-doc/usr/share/doc/imagemagick-$(IMVERSION)-common/html -name '*.php' -delete
-	# fix duplicate files
-	jdupes -rl debian/imagemagick-$(IMVERSION)-doc/usr/share/doc/imagemagick-$(IMVERSION)-common/html
 
 override_dh_compress:
 	# fix #611125

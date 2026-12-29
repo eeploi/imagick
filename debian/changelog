@@ -9,6 +9,8 @@ imagemagick (8:7.1.2.39-0eeloo1) resolute; urgency=medium
   * Build without Ghostscript, liblqr and OpenEXR.
   * Drop Recommends on ghostscript, netpbm and libjxr-tools.
   * Drop Debian's policy patch and the HTML patches that no longer apply.
+  * Drop imagemagick-7-doc: Debian's HTML clean-up cannot parse upstream's
+    new web pages. Recreate the empty doc folder git does not keep.
   * Refresh configure-unreproductible.patch, 0021 and 0025.
   * Set Maintainer; keep Debian's team as XSBC-Original-Maintainer.
 
