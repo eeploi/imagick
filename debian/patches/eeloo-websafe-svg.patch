@@ -1,0 +1,40 @@
+From: Mark van den Broek <mvdnbrk@protonmail.com>
+Date: Tue, 29 Dec 2026 19:00:00 +0100
+Subject: Read SVG under the websafe policy
+
+The websafe policy denies every coder but GIF, JPEG, PNG and WebP.
+Allow reading SVG, and MSVG and MVG which the internal renderer uses.
+Writing stays denied, and so do external references.
+
+With delegates denied, the SVG reader threw a policy error before it
+fell back to the internal renderer, so every SVG read failed. Skip the
+denied delegate quietly instead.
+
+Forwarded: not-needed
+---
+--- a/config/policy-websafe.xml
++++ b/config/policy-websafe.xml
+@@ -187,6 +187,8 @@
+   -->
+   <policy domain="coder" rights="none" pattern="*"/>
+   <policy domain="coder" rights="read|write" pattern="{GIF,JPE,JPEG,JPG,PJPEG,PNG,PNG00,PNG8,PNG24,PNG32,PNG48,PNG64,WEBP}"/>
++  <!-- eeloo: read SVG with the internal renderer (it hands off to MVG). -->
++  <policy domain="coder" rights="read" pattern="{MSVG,MVG,SVG}"/>
+ 
+   <!--
+     Optional: built-in pseudo-formats some applications rely on.  They decode
+--- a/coders/svg.c
++++ b/coders/svg.c
+@@ -318,10 +318,9 @@
+     {
+       /*
+         The delegate is run directly rather than through InvokeDelegate(), so
+-        enforce the delegate policy on its name here.
++        enforce the delegate policy on its name here.  A denied delegate is
++        skipped quietly: the caller falls back to the internal renderer.
+       */
+-      (void) ThrowMagickException(exception,GetMagickModule(),PolicyError,"NotAuthorized","`%s'",
+-        "svg:decode");
+       return((Image *) NULL);
+     }
+   delegate_info=GetDelegateInfo("svg:decode",(char *) NULL,exception);
