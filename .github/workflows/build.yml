@@ -1,0 +1,100 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }} (${{ matrix.copy }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        copy: [a, b]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./build.sh "$(cat upstream-version)" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.arch }}-${{ matrix.copy }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    name: Compare ${{ matrix.arch }}
+    needs: build
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.arch }}-a
+          path: a
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.arch }}-b
+          path: b
+      - name: Both builds give the same packages
+        run: |
+          (cd a && sha256sum -c SHA256SUMS)
+          (cd b && sha256sum -c SHA256SUMS)
+          diff -u a/SHA256SUMS b/SHA256SUMS
+          mkdir packages
+          cp a/*.deb a/SHA256SUMS packages/
+          cp a/*.ddeb packages/ 2> /dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: packages/
+          if-no-files-found: error
+
+  test:
+    name: Test ${{ matrix.arch }}
+    needs: compare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The arch: all packages are built on amd64.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-amd64
+          path: packages-amd64
+      - if: matrix.arch != 'amd64'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: packages-${{ matrix.arch }}
+      - run: tests/run.sh "$(cat upstream-version)" packages-*

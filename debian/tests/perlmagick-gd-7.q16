@@ -1,0 +1,18 @@
+#!/usr/bin/perl
+# regression test for #1032998
+use GD::SecurityImage use_magick => 1;
+use MIME::Base64 qw(encode_base64);
+
+my $image = GD::SecurityImage->new(
+    width    => 200,
+    height   => 100,
+    lines    => 4,
+    gd_font  => 'Giant',
+    scramble => 1,
+    rndmax   => 10,
+);
+$image->random;
+$image->create( 'normal', 'default', "#403030", "#FF644B" );
+print '================== PNG as base64 ===========================';
+print encode_base64($image->out( force => 'png' ));
+print '================== END of png ==============================';

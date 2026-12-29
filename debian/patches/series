@@ -1,0 +1,12 @@
+doxygen-reproductible.patch
+configure-unreproductible.patch
+0001-Use-modern-idiom-for-autoconf.patch
+0002-Allow-distribution-to-custumize-the-html-pointer-to-.patch
+0003-Improve-man-page-to-use-version-information-and-quan.patch
+0004-Embeds-date-dependent-on-timezone.patch
+0013-Fix-another-errors-in-html-files.patch
+0014-Fix-a-few-html-error.patch
+0015-Fix-a-typo-in-manpage.patch
+0021-Add-missing-link-flags.patch
+0025-Remove-deprecation-warning.patch
+eeloo-websafe-svg.patch
