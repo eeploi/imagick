@@ -62,7 +62,8 @@ refused() {  # refused <what> <command>...: the policy must stop it
 }
 
 printf '%s\n' 'viewbox 0 0 10 10' 'fill red' 'rectangle 0,0 9,9' > x.mvg
-refused "an MVG file" magick x.mvg mvg.png
+# MVG is never picked by its extension; ask for it by name.
+refused "an MVG file" magick MVG:x.mvg mvg.png
 refused "the internal SVG renderer" magick MSVG:sample.svg msvg.png
 
 printf '%s\n' '%PDF-1.4' '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj' \
