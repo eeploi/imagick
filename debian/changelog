@@ -1,3 +1,19 @@
+imagemagick (8:7.1.2.39-0eeloo1) resolute; urgency=medium
+
+  * New upstream release 7.1.2-39, from upstream's signed tarball.
+    The files Debian removes when it repacks are removed at build time.
+  * Build Q16 only: drop the Q16HDRI packages.
+  * Install upstream's websafe policy instead of Debian's policy.
+    Run upstream's test suite with the open policy.
+  * eeloo-websafe-svg.patch: read SVG under the websafe policy.
+  * Build without Ghostscript, liblqr and OpenEXR.
+  * Drop Recommends on ghostscript, netpbm and libjxr-tools.
+  * Drop Debian's policy patch and the HTML patches that no longer apply.
+  * Refresh configure-unreproductible.patch, 0021 and 0025.
+  * Set Maintainer; keep Debian's team as XSBC-Original-Maintainer.
+
+ -- Mark van den Broek <mvdnbrk@protonmail.com>  Tue, 29 Dec 2026 19:00:00 +0100
+
 imagemagick (8:7.1.2.18+dfsg1-1) unstable; urgency=high
 
   * New upstream version
