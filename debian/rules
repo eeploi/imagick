@@ -102,7 +102,7 @@ STATIC_CONFIGURE_OPTIONS := \
 	--with-perl-options='INSTALLDIRS=vendor' \
 	--x-includes=/usr/include/X11 \
 	--x-libraries=/usr/lib/X11 \
-	--without-rsvg \
+	--with-rsvg \
 	--with-fftw \
         MVDelegate=/bin/mv \
         RMDelegate=/bin/rm

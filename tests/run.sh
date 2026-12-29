@@ -47,13 +47,27 @@ size=$(magick identify -format '%wx%h' d.png)
 [ "$size" = 120x60 ] || fail "d.png is $size, not 120x60"
 pass "SVG, PNG, JPEG and WebP converted"
 
+formats=$(magick -list format)
+grep -Eq '^ *SVG .*RSVG' <<< "$formats" || fail "SVG is not read by librsvg"
+pass "SVG is read by librsvg"
+
+refused() {  # refused <what> <command>...: the policy must stop it
+  local what=$1
+  shift
+  if "$@" 2> refused.err; then
+    fail "$what was read"
+  fi
+  grep -Eqi 'security policy|not ?authorized' refused.err || { cat refused.err; fail "$what refused, but not by the policy"; }
+  pass "$what refused: $(head -n 1 refused.err)"
+}
+
+printf '%s\n' 'viewbox 0 0 10 10' 'fill red' 'rectangle 0,0 9,9' > x.mvg
+refused "an MVG file" magick x.mvg mvg.png
+refused "the internal SVG renderer" magick MSVG:sample.svg msvg.png
+
 printf '%s\n' '%PDF-1.4' '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj' \
   '2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj' 'trailer << /Root 1 0 R >>' '%%EOF' > x.pdf
-if convert x.pdf x.png 2> pdf.err; then
-  fail "convert read a PDF"
-fi
-grep -Eqi 'security policy|not ?authorized' pdf.err || { cat pdf.err; fail "PDF refused, but not by the policy"; }
-pass "convert refuses a PDF: $(head -n 1 pdf.err)"
+refused "a PDF" convert x.pdf x.png
 
 # sury.org's PHP and imagick, on our library. PHP itself may need universe.
 sed -i 's/^Components: main$/Components: main universe/' /etc/apt/sources.list.d/ubuntu.sources
