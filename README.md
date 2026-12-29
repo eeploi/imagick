@@ -11,6 +11,13 @@ On Ubuntu 26.04, ImageMagick is in universe. In 2026 its security fixes for 26.0
 
 Not ready yet. A signed apt source at `mirror.eeloo.org` comes later.
 
+## Build
+
+`./build.sh 7.1.2-39` builds the packages for one upstream release.
+It runs as root in a clean `ubuntu:26.04` container.
+CI builds the release in `upstream-version`, twice per CPU, and checks both builds match.
+`tests/run.sh` installs the packages and tests them.
+
 ## License
 
 The files in this repo are MIT, see [LICENSE.md](LICENSE.md). ImageMagick has its own licence.
