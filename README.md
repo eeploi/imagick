@@ -11,7 +11,7 @@ On Ubuntu 26.04, ImageMagick is in universe. In 2026 its security fixes for 26.0
 
 ## Add the source
 
-The key, `keys/eeloo-archive.asc`, has the fingerprint `FINGERPRINT`.
+The key, `keys/eeloo-archive.asc`, has the fingerprint `3BADC582125F618053B69999705BA9E904855288`.
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
