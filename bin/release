@@ -1,0 +1,123 @@
+#!/bin/bash
+# Sign and publish the newest green build on main. Run it in your own terminal.
+# It checks that both builds per CPU match and that the index matches the
+# packages, asks, signs the index with the eeloo key and publishes a GitHub
+# release. gpg asks for the key's password itself.
+# Usage: bin/release [--check] [run-id]
+#   --check   run the checks only: nothing is signed or published.
+#   run-id    check this build instead (any branch, with --check only).
+set -euo pipefail
+
+repo=eeploi/imagick
+here=$(cd "$(dirname "$0")/.." && pwd)
+key=$here/keys/eeloo-archive.asc
+check=no
+if [ "${1:-}" = --check ]; then
+  check=yes
+  shift
+fi
+run=${1:-}
+
+fail() { echo "release: $*" >&2; exit 1; }
+sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+
+for tool in gh gpg gpgv; do
+  command -v "$tool" > /dev/null || fail "$tool is not installed"
+done
+[ -f "$key" ] || fail "keys/eeloo-archive.asc is missing"
+fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')
+gpg --list-secret-keys "$fingerprint" > /dev/null 2>&1 || fail "the secret key $fingerprint is not in your keyring"
+
+if [ -z "$run" ]; then
+  run=$(gh run list -R "$repo" --workflow build.yml --branch main --status success --limit 20 \
+    --json databaseId,event --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].databaseId')
+  [ -n "$run" ] && [ "$run" != null ] || fail "no green build on main"
+elif [ "$check" = no ]; then
+  fail "a run-id only goes with --check"
+fi
+IFS=$'\t' read -r conclusion branch event sha head_repo url <<< "$(gh api "repos/$repo/actions/runs/$run" \
+  --jq '[.conclusion, .head_branch, .event, .head_sha, .head_repository.full_name, .html_url] | @tsv')"
+[ "$conclusion" = success ] || fail "run $run is not green"
+if [ "$branch" != main ] || [ "$head_repo" != "$repo" ] || { [ "$event" != push ] && [ "$event" != workflow_dispatch ]; }; then
+  [ "$check" = yes ] || fail "run $run is not a build on main"
+  echo "Note: run $run is not a build on main; it can't be published."
+fi
+echo "Build: $url ($event on $branch, ${sha:0:7})"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for name in archive build-amd64-a build-amd64-b build-arm64-a build-arm64-b; do
+  gh run download "$run" -R "$repo" -n "$name" -D "$tmp/$name" > /dev/null ||
+    fail "can't download $name; a build's files last 7 days, so run the build again"
+done
+
+# Both builds per CPU must give the same files.
+for arch in amd64 arm64; do
+  for copy in a b; do
+    dir=$tmp/build-$arch-$copy
+    while read -r hash name; do
+      [ "$(sha256 "$dir/$name")" = "$hash" ] || fail "build-$arch-$copy: $name does not match its SHA256SUMS"
+    done < "$dir/SHA256SUMS"
+  done
+  cmp -s "$tmp/build-$arch-a/SHA256SUMS" "$tmp/build-$arch-b/SHA256SUMS" || fail "the two $arch builds differ"
+  echo "ok: both $arch builds give the same $(wc -l < "$tmp/build-$arch-a/SHA256SUMS" | tr -d ' ') files"
+done
+
+# The pool must hold exactly those packages. The arch: all ones come from amd64.
+{
+  grep '\.deb$' "$tmp/build-amd64-a/SHA256SUMS"
+  grep '_arm64\.deb$' "$tmp/build-arm64-a/SHA256SUMS"
+} | awk '{print $2, $1}' | sort > "$tmp/want"
+for deb in "$tmp/archive/pool/main/i/imagemagick/"*; do
+  echo "$(basename "$deb") $(sha256 "$deb")"
+done | sort > "$tmp/got"
+if ! diff "$tmp/want" "$tmp/got" > "$tmp/diff"; then
+  cat "$tmp/diff" >&2
+  fail "the pool is not what the builds made"
+fi
+echo "ok: the pool holds the $(wc -l < "$tmp/got" | tr -d ' ') packages of the builds"
+
+version=$("$here/bin/check-archive" "$tmp/archive")
+[[ $version =~ ^[0-9]+:[0-9.]+-0eeloo[0-9]+$ ]] || fail "unexpected version $version"
+tag=v${version#*:}
+upstream=${version#*:}
+upstream=${upstream%-*}
+upstream=${upstream%.*}-${upstream##*.}
+if gh api "repos/$repo/git/ref/tags/$tag" > /dev/null 2>&1; then
+  fail "$tag is already published"
+fi
+
+echo
+echo "Version: $version (ImageMagick $upstream)"
+echo "Commit:  $sha"
+echo "Key:     $fingerprint"
+if [ "$check" = yes ]; then
+  echo "All checks passed. Nothing was signed."
+  exit 0
+fi
+
+read -r -p "Sign and publish $tag? [y/N] " answer < /dev/tty
+[ "$answer" = y ] || [ "$answer" = Y ] || fail "stopped; nothing was signed"
+
+GPG_TTY=$(tty)
+export GPG_TTY
+dists=$tmp/archive/dists/resolute
+gpg --local-user "$fingerprint!" --digest-algo SHA512 --armor --detach-sign --output "$dists/Release.gpg" "$dists/Release"
+gpg --local-user "$fingerprint!" --digest-algo SHA512 --clearsign --output "$dists/InRelease" "$dists/Release"
+"$here/bin/check-archive" --signed "$tmp/archive" > /dev/null
+
+# Release assets have no folders. The publish workflow puts each file back
+# where the signed index lists its SHA-256.
+assets=$tmp/assets
+mkdir "$assets"
+cp "$tmp/archive/pool/main/i/imagemagick/"*.deb "$dists/InRelease" "$dists/Release" "$dists/Release.gpg" "$assets/"
+for arch in amd64 arm64; do
+  for name in Packages Packages.gz; do
+    cp "$dists/main/binary-$arch/$name" "$assets/${name/Packages/Packages-$arch}"
+  done
+done
+
+gh release create "$tag" -R "$repo" --target "$sha" --title "$tag" \
+  --notes "ImageMagick $upstream for Ubuntu 26.04, as \`$version\`. Built and tested in $url." \
+  "$assets"/*
+echo "Published $tag. The publish workflow copies it to mirror.eeloo.org."

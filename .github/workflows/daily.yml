@@ -1,0 +1,31 @@
+name: Daily
+
+# Starts a build on main when upstream's newest signed release isn't published yet.
+on:
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  check:
+    name: New upstream release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream=$(bin/latest-upstream)
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qF "v${upstream/-/.}-0eeloo" <<< "$tags"; then
+            echo "ImageMagick $upstream is published"
+          else
+            echo "ImageMagick $upstream is not published yet: building it"
+            gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref main
+          fi

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Print upstream's newest ImageMagick 7 release with a signature, e.g. 7.1.2-39.
+set -euo pipefail
+
+listing=$(curl -fsSL https://download.imagemagick.org/archive/)
+names=$(grep -oE 'href="ImageMagick-7\.[0-9]+\.[0-9]+-[0-9]+\.tar\.xz(\.asc)?"' <<< "$listing" |
+  sed -E 's/^href="ImageMagick-(.*)"$/\1/' | sort -u)
+
+# A release counts only when its tarball and its signature are both there.
+version=$(grep '\.asc$' <<< "$names" | sed 's/\.tar\.xz\.asc$//' |
+  while read -r v; do
+    if grep -qxF "$v.tar.xz" <<< "$names"; then echo "$v"; fi
+  done | tr '-' '.' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -n 1 |
+  sed -E 's/\.([0-9]+)$/-\1/') || true
+
+if [[ ! $version =~ ^7\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+  echo "latest-upstream: no signed release found" >&2
+  exit 1
+fi
+echo "$version"

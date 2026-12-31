@@ -1,0 +1,51 @@
+#!/bin/bash
+# Write the apt source from the built packages: pool/ and the unsigned index.
+# Runs as root in a clean ubuntu:26.04 container.
+# Usage: bin/index <out-dir> <package-dir>...
+set -euo pipefail
+shopt -s nullglob
+
+out=${1:?usage: bin/index <out-dir> <package-dir>...}
+shift
+suite=resolute
+pool=pool/main/i/imagemagick
+
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 TZ=UTC
+apt-get update
+apt-get install -y --no-install-recommends apt-utils
+
+rm -rf "$out"
+mkdir -p "$out/$pool"
+for dir in "$@"; do
+  for deb in "$dir"/*.deb; do
+    name=$(basename "$deb")
+    if [ -e "$out/$pool/$name" ]; then
+      echo "index: $name is in two package folders" >&2
+      exit 1
+    fi
+    cp "$deb" "$out/$pool/"
+  done
+done
+
+release=$(mktemp)
+cd "$out"
+for arch in amd64 arm64; do
+  dir=dists/$suite/main/binary-$arch
+  mkdir -p "$dir"
+  # Takes the packages for this CPU and the arch: all ones.
+  apt-ftparchive --arch "$arch" packages pool/main > "$dir/Packages"
+  gzip -9n < "$dir/Packages" > "$dir/Packages.gz"
+done
+
+apt-ftparchive \
+  -o APT::FTPArchive::Release::Origin=eeloo \
+  -o APT::FTPArchive::Release::Label=eeloo \
+  -o APT::FTPArchive::Release::Suite=$suite \
+  -o APT::FTPArchive::Release::Codename=$suite \
+  -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
+  -o APT::FTPArchive::Release::Components=main \
+  -o APT::FTPArchive::Release::Description="ImageMagick for Ubuntu 26.04, from upstream's signed source" \
+  release "dists/$suite" > "$release"
+mv "$release" "dists/$suite/Release"
+chmod 644 "dists/$suite/Release"
+cat "dists/$suite/Release"

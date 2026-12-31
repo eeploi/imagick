@@ -1,0 +1,109 @@
+#!/bin/bash
+# Check an apt source tree (pool/ and dists/resolute/) and print its version.
+# Every file must be in the index, with the size and SHA-256 it lists there.
+# With --signed, InRelease and Release.gpg must be signed by keys/eeloo-archive.asc.
+# Runs on Linux and macOS.
+# Usage: bin/check-archive [--signed] <dir>
+set -euo pipefail
+
+signed=no
+if [ "${1:-}" = --signed ]; then
+  signed=yes
+  shift
+fi
+root=${1:?usage: bin/check-archive [--signed] <dir>}
+here=$(cd "$(dirname "$0")/.." && pwd)
+dists=dists/resolute
+index_re='^main/binary-(amd64|arm64)/Packages(\.gz)?$'
+pool_re='^pool/main/i/imagemagick/[A-Za-z0-9][A-Za-z0-9.+~_-]*\.deb$'
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$root"
+
+fail() { echo "check-archive: $*" >&2; exit 1; }
+sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+check_file() {  # check_file <path> <size> <sha256>
+  [ -f "$1" ] && [ ! -L "$1" ] || fail "$1 is missing"
+  [ "$(wc -c < "$1" | tr -d ' ')" = "$2" ] || fail "$1 has the wrong size"
+  [ "$(sha256 "$1")" = "$3" ] || fail "$1 has the wrong SHA-256"
+}
+
+[ "$(find . -mindepth 1 -maxdepth 1 | sort | tr '\n' ' ')" = "./dists ./pool " ] || fail "only dists/ and pool/ may be at the top"
+[ -z "$(find . ! -type f ! -type d)" ] || fail "only files and folders are allowed"
+[ -f "$dists/Release" ] || fail "$dists/Release is missing"
+
+while read -r name want; do
+  got=$(sed -n "s/^$name: //p" "$dists/Release")
+  [ "$got" = "$want" ] || fail "Release: $name is '$got', not '$want'"
+done <<'EOF'
+Origin eeloo
+Label eeloo
+Suite resolute
+Codename resolute
+Components main
+Architectures amd64 arm64
+EOF
+
+printf '%s\n' "$dists/Release" "$dists/InRelease" "$dists/Release.gpg" > "$tmp/listed"
+awk '/^SHA256:/ {s = 1; next} /^[^ ]/ {s = 0} s && NF == 3 {print $3, $2, $1}' "$dists/Release" > "$tmp/release"
+while read -r path size hash; do
+  [[ $path =~ $index_re ]] || fail "Release lists $path"
+  check_file "$dists/$path" "$size" "$hash"
+  echo "$dists/$path" >> "$tmp/listed"
+done < "$tmp/release"
+
+version=
+for arch in amd64 arm64; do
+  packages=$dists/main/binary-$arch/Packages
+  grep -qxF "$packages" "$tmp/listed" || fail "Release does not list $packages"
+  if [ -f "$packages.gz" ]; then
+    gzip -dc "$packages.gz" | cmp -s - "$packages" || fail "$packages.gz is not $packages"
+  fi
+  awk 'function out() {
+         if (p != "") print p, (v ? v : "-"), (a ? a : "-"), (f ? f : "-"), (s ? s : "-"), (h ? h : "-")
+         p = v = a = f = s = h = ""
+       }
+       /^Package: / {p = $2} /^Version: / {v = $2} /^Architecture: / {a = $2}
+       /^Filename: / {f = $2} /^Size: / {s = $2} /^SHA256: / {h = $2}
+       /^$/ {out()} END {out()}' "$packages" > "$tmp/stanzas"
+  [ -s "$tmp/stanzas" ] || fail "$packages lists no packages"
+  while read -r name ver deb_arch path size hash; do
+    [ "$hash" != - ] && [ "$size" != - ] && [ "$path" != - ] && [ "$ver" != - ] || fail "$packages: $name lacks a field"
+    [[ $path =~ $pool_re ]] || fail "$packages: $name is at $path"
+    [ "$deb_arch" = "$arch" ] || [ "$deb_arch" = all ] || fail "$packages: $name is for $deb_arch"
+    [ -z "$version" ] || [ "$ver" = "$version" ] || fail "$packages: $name is $ver, not $version"
+    version=$ver
+    check_file "$path" "$size" "$hash"
+    echo "$path" >> "$tmp/listed"
+  done < "$tmp/stanzas"
+done
+
+find pool dists -type f | sort > "$tmp/files"
+sort -u "$tmp/listed" > "$tmp/listed.sorted"
+extra=$(comm -23 "$tmp/files" "$tmp/listed.sorted")
+[ -z "$extra" ] || fail "not in the index: $(echo "$extra" | tr '\n' ' ')"
+echo "ok: $(wc -l < "$tmp/files" | tr -d ' ') files match the index, version $version" >&2
+
+if [ "$signed" = yes ]; then
+  key=$here/keys/eeloo-archive.asc
+  export GNUPGHOME=$tmp/gnupg
+  mkdir -m 700 "$GNUPGHOME"
+  [ "$(gpg -q --batch --show-keys --with-colons "$key" | grep -c '^pub:')" = 1 ] || fail "$key must hold one key"
+  fingerprint=$(gpg -q --batch --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')
+  gpg -q --batch --dearmor < "$key" > "$tmp/key.gpg"
+  if ! gpgv --status-fd 3 --keyring "$tmp/key.gpg" -o - "$dists/InRelease" 3> "$tmp/status" > "$tmp/signed" 2> "$tmp/gpgv.err" ||
+     ! grep -Eq "^\[GNUPG:\] VALIDSIG .* $fingerprint\$" "$tmp/status"; then
+    cat "$tmp/gpgv.err" >&2
+    fail "InRelease is not signed by $fingerprint"
+  fi
+  cmp -s "$tmp/signed" "$dists/Release" || fail "InRelease does not hold Release"
+  if ! gpgv --status-fd 3 --keyring "$tmp/key.gpg" "$dists/Release.gpg" "$dists/Release" 3> "$tmp/status" 2> "$tmp/gpgv.err" ||
+     ! grep -Eq "^\[GNUPG:\] VALIDSIG .* $fingerprint\$" "$tmp/status"; then
+    cat "$tmp/gpgv.err" >&2
+    fail "Release.gpg is not signed by $fingerprint"
+  fi
+  echo "ok: InRelease and Release.gpg signed by $fingerprint" >&2
+fi
+
+echo "$version"
