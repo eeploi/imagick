@@ -70,6 +70,67 @@ printf '%s\n' '%PDF-1.4' '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj' \
   '2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj' 'trailer << /Root 1 0 R >>' '%%EOF' > x.pdf
 refused "a PDF" convert x.pdf x.png
 
+# An SVG must not pull in files from elsewhere. librsvg follows <image href>
+# and XInclude itself, outside ImageMagick's policy.
+mkdir svg outside out
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">' \
+  '<rect width="20" height="20" fill="#1d3557"/></svg>' > dot.svg
+magick dot.svg svg/secret.png || fail "magick dot.svg svg/secret.png"
+echo '<rect xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="#e63946"/>' > svg/secret.svg
+cp svg/secret.png svg/secret.svg outside/
+
+svg_doc() {  # svg_doc <element>: a white 40x40 SVG with <element> on it
+  printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xi="http://www.w3.org/2001/XInclude" width="40" height="40">' \
+    '<rect width="40" height="40" fill="#fff"/>' "$1" '</svg>'
+}
+svg_doc '' > svg/blank.svg
+from_file() { magick "$1" "$2"; }
+from_memory() { php8.5 render.php "$1" "$2"; }
+signature() { magick identify -format '%#' "$1"; }
+
+# svg_case <from_file|from_memory> <shown|hidden> <image|xinclude> <href>
+# "Shown" means the render differs from that of the blank SVG.
+svg_n=0 svg_failed=0
+svg_case() {
+  local render=$1 want=$2 href=$4 element label got
+  if [ "$3" = image ]; then
+    element="<image href=\"$href\" width=\"20\" height=\"20\"/>"
+    label="<image href> $href"
+  else
+    element="<xi:include href=\"$href\" parse=\"xml\"/>"
+    label="XInclude $href"
+  fi
+  case $render in
+    from_file) label+=", from a file" ;;
+    *) label+=", from memory" ;;
+  esac
+  [ "$want" = hidden ] || label+=" (control)"
+  svg_n=$((svg_n + 1))
+  svg_doc "$element" > "svg/case$svg_n.svg"
+  "$render" "$work/svg/blank.svg" "out/blank$svg_n.png" > /dev/null || fail "$render: the blank SVG"
+  if ! "$render" "$work/svg/case$svg_n.svg" "out/case$svg_n.png" > /dev/null 2> svg.err; then
+    got="not rendered: $(head -n 1 svg.err)"
+  elif [ "$(signature "out/case$svg_n.png")" = "$(signature "out/blank$svg_n.png")" ]; then
+    got=hidden
+  else
+    got=shown
+  fi
+  if [ "$got" = "$want" ]; then
+    pass "$label: $got"
+    return
+  fi
+  echo "FAIL: $label: $got, should be $want" >&2
+  # librsvg says why it loaded or refused a file.
+  RSVG_LOG=1 "$render" "$work/svg/case$svg_n.svg" out/log.png 2>&1 | grep -E 'base_uri|acquire' | head -n 3 >&2 || true
+  svg_failed=$((svg_failed + 1))
+}
+
+svg_case from_file shown image secret.png  # proves the test sees a load
+for href in ../outside/secret "$work/outside/secret"; do
+  svg_case from_file hidden image "$href.png"
+  svg_case from_file hidden xinclude "$href.svg"
+done
+
 # sury.org's PHP and imagick, on our library. PHP itself may need universe.
 sed -i 's/^Components: main$/Components: main universe/' /etc/apt/sources.list.d/ubuntu.sources
 apt-get update
@@ -96,3 +157,12 @@ for php in 8.3 8.4 8.5; do
   is_type "php$php.png" image/png
   pass "php$php-imagick renders SVG to PNG: $line"
 done
+
+# The same SVGs from memory, as a web app reads an upload. Nothing may load,
+# not even a file next to the SVG. ImageMagick hands librsvg a copy in the
+# temp folder, the folder $work is in.
+for href in ../outside/secret "$work/outside/secret" secret; do
+  svg_case from_memory hidden image "$href.png"
+  svg_case from_memory hidden xinclude "$href.svg"
+done
+[ "$svg_failed" -eq 0 ] || fail "$svg_failed SVG reference cases failed"
