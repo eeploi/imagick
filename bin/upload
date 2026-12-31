@@ -1,0 +1,65 @@
+#!/bin/bash
+# Copy a checked apt source tree to the bucket: pool first, then dists/, InRelease last.
+# It never deletes, and a pool file already there must have the same bytes.
+# Needs the AWS CLI and CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_R2_ACCESS_KEY_ID and
+# CLOUDFLARE_R2_SECRET_ACCESS_KEY.
+# Usage: bin/upload <dir>
+set -euo pipefail
+
+dir=${1:?usage: bin/upload <dir>}
+bucket=mirror-eeloo-org
+prefix=eeloo/ubuntu
+dists=dists/resolute
+
+fail() { echo "upload: $*" >&2; exit 1; }
+for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_R2_ACCESS_KEY_ID CLOUDFLARE_R2_SECRET_ACCESS_KEY; do
+  [ -n "${!name:-}" ] || fail "$name is not set"
+done
+[[ $CLOUDFLARE_ACCOUNT_ID =~ ^[0-9a-f]{32}$ ]] || fail "CLOUDFLARE_ACCOUNT_ID is not an account ID"
+export AWS_ACCESS_KEY_ID=$CLOUDFLARE_R2_ACCESS_KEY_ID
+export AWS_SECRET_ACCESS_KEY=$CLOUDFLARE_R2_SECRET_ACCESS_KEY
+export AWS_DEFAULT_REGION=auto
+# R2 takes Content-MD5, not the CLI's newer default checksums.
+export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+endpoint=https://$CLOUDFLARE_ACCOUNT_ID.eu.r2.cloudflarestorage.com
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$dir"
+
+s3() { aws s3api --endpoint-url "$endpoint" "$@"; }
+
+put() {  # put <path> <cache-control>
+  local type
+  case $1 in
+    *.deb) type=application/vnd.debian.binary-package ;;
+    *.gz) type=application/gzip ;;
+    *.gpg) type=application/pgp-signature ;;
+    *) type=text/plain ;;
+  esac
+  s3 put-object --bucket "$bucket" --key "$prefix/$1" --body "$1" \
+    --content-type "$type" --cache-control "$2" \
+    --content-md5 "$(openssl dgst -md5 -binary "$1" | base64)" > /dev/null
+  echo "uploaded $1"
+}
+
+# Pool files never change: one that is there already stays as it is.
+while read -r path; do
+  md5=$(md5sum "$path" | cut -d' ' -f1)
+  if etag=$(s3 head-object --bucket "$bucket" --key "$prefix/$path" --query ETag --output text 2> "$tmp/err"); then
+    [ "${etag//\"/}" = "$md5" ] || fail "$path is in the bucket with other bytes"
+    echo "kept $path"
+  elif grep -q '(404)' "$tmp/err"; then
+    put "$path" "public, max-age=31536000, immutable"
+  else
+    cat "$tmp/err" >&2
+    fail "can't check $path in the bucket"
+  fi
+done < <(find pool -type f | sort)
+
+while read -r path; do
+  put "$path" no-cache
+done < <(find "$dists/main" -type f | sort)
+put "$dists/Release" no-cache
+put "$dists/Release.gpg" no-cache
+put "$dists/InRelease" no-cache
