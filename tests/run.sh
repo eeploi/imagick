@@ -95,7 +95,7 @@ svg_case() {
   local render=$1 want=$2 href=$4 element label got
   if [ "$3" = image ]; then
     element="<image href=\"$href\" width=\"20\" height=\"20\"/>"
-    label="<image href> $href"
+    label="<image href> ${href%%,*}"
   else
     element="<xi:include href=\"$href\" parse=\"xml\"/>"
     label="XInclude $href"
@@ -125,7 +125,11 @@ svg_case() {
   svg_failed=$((svg_failed + 1))
 }
 
-svg_case from_file shown image secret.png  # proves the test sees a load
+# librsvg always loads a data: URL, so this proves the test sees a load.
+svg_case from_file shown image "data:image/png;base64,$(base64 -w 0 svg/secret.png)"
+# ImageMagick gives librsvg a plain path as the base, not a URL. librsvg
+# then has no base and loads no file at all, not even one next to the SVG.
+svg_case from_file hidden image secret.png
 for href in ../outside/secret "$work/outside/secret"; do
   svg_case from_file hidden image "$href.png"
   svg_case from_file hidden xinclude "$href.svg"
